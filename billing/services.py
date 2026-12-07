@@ -5,8 +5,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.db.models import Prefetch
+from django.shortcuts import get_object_or_404
 
-from .models import Bill, Payment, UtilityReading
+from .models import Bill, Payment, Room, UtilityReading
 
 CENTS = Decimal("0.01")
 
@@ -25,6 +26,25 @@ def latest_reading_for_room(room_id, exclude_pk=None):
     if exclude_pk:
         qs = qs.exclude(pk=exclude_pk)
     return qs.order_by("-billing_month", "-id").first()
+
+
+def lock_room(room_id):
+    """Lock a room's row until the current transaction ends.
+
+    Call inside transaction.atomic() before validating a reading, so two people
+    saving readings for the same room at once are handled one after the other
+    and the meter chain can't fork. (PostgreSQL SELECT ... FOR UPDATE.)
+    """
+    return get_object_or_404(Room.objects.select_for_update(), pk=room_id)
+
+
+def lock_bill(bill_id):
+    """Lock a bill's row until the current transaction ends.
+
+    Call inside transaction.atomic() before validating a payment, so two
+    payments submitted at the same moment can't both pass the balance check.
+    """
+    return get_object_or_404(Bill.objects.select_for_update(), pk=bill_id)
 
 
 def due_date_for(billing_month):

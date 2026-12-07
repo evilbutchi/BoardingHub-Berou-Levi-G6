@@ -1,8 +1,8 @@
 """Rooms and contracts: Landlord-managed; Tenants can see their own contract."""
 
 from django.contrib import messages
-from django.db import transaction
-from django.db.models import ProtectedError
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -21,7 +21,18 @@ TENANT = User.Role.TENANT
 # ----------------------------------------------------------------------- rooms
 @role_required(LANDLORD)
 def room_list(request):
-    rooms = Room.objects.prefetch_related("contracts__tenant")
+    # One query for the rooms and one for their running contracts (no query per row).
+    rooms = list(
+        Room.objects.prefetch_related(
+            Prefetch(
+                "contracts",
+                queryset=Contract.objects.filter(is_active=True).select_related("tenant"),
+                to_attr="active_contracts",
+            )
+        )
+    )
+    for room in rooms:
+        room.active_contract = room.active_contracts[0] if room.active_contracts else None
     return render(request, "billing/room_list.html", {"rooms": rooms})
 
 
@@ -32,9 +43,15 @@ def room_create(request):
         if form.is_valid():
             room = form.save(commit=False)
             room.created_by = request.user
-            room.save()
-            messages.success(request, f"{room} was added.")
-            return redirect("billing:room_list")
+            try:
+                with transaction.atomic():
+                    room.save()
+            except IntegrityError:
+                # Someone added the same room number between validation and saving.
+                form.add_error("room_number", "A room with this number already exists.")
+            else:
+                messages.success(request, f"{room} was added.")
+                return redirect("billing:room_list")
         messages.error(request, "Please fix the errors below and try again.")
     return render(request, "billing/room_form.html", {"form": form, "room": None})
 
@@ -45,9 +62,14 @@ def room_edit(request, pk):
     form = RoomForm(request.POST if request.method == "POST" else None, instance=room)
     if request.method == "POST":
         if form.is_valid():
-            form.save()
-            messages.success(request, f"{room} was updated.")
-            return redirect("billing:room_list")
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error("room_number", "A room with this number already exists.")
+            else:
+                messages.success(request, f"{room} was updated.")
+                return redirect("billing:room_list")
         messages.error(request, "Please fix the errors below and try again.")
     return render(request, "billing/room_form.html", {"form": form, "room": room})
 
@@ -90,16 +112,26 @@ def contract_create(request):
     no_rooms = not form.fields["room"].queryset.exists()
     if request.method == "POST":
         if form.is_valid():
-            with transaction.atomic():
-                contract = form.save(commit=False)
-                contract.created_by = request.user
-                contract.is_active = True
-                contract.save()
-            messages.success(
-                request,
-                f"Contract created: {contract.tenant.display_name} is now in {contract.room}.",
-            )
-            return redirect("billing:contract_detail", pk=contract.pk)
+            contract = form.save(commit=False)
+            contract.created_by = request.user
+            contract.is_active = True
+            try:
+                with transaction.atomic():
+                    contract.save()
+            except IntegrityError:
+                # The database constraints (one active contract per room and per
+                # tenant) caught a contract saved by someone else in the meantime.
+                form.add_error(
+                    None,
+                    "That tenant or room was just given another active contract. "
+                    "Please choose again.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Contract created: {contract.tenant.display_name} is now in {contract.room}.",
+                )
+                return redirect("billing:contract_detail", pk=contract.pk)
         messages.error(request, "Please fix the errors below and try again.")
     return render(
         request,
@@ -139,7 +171,7 @@ def contract_end(request, pk):
         today = timezone.localdate()
         if contract.end_date is None or contract.end_date > today:
             contract.end_date = max(today, contract.start_date)
-        contract.save()
+        contract.save(update_fields=["is_active", "end_date"])
         messages.success(request, f"Contract ended. {contract.room} is available again.")
     return redirect("billing:contract_detail", pk=contract.pk)
 

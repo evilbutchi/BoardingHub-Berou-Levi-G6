@@ -9,6 +9,7 @@
 
   <form method="post" novalidate>
     {% csrf_token %}
+    {% include "billing/_form_errors.html" %}
     {% include "accounts/_field.html" with field=form.billing_month %}
     <div class="grid-2">
       {% include "accounts/_field.html" with field=form.electricity_previous %}
