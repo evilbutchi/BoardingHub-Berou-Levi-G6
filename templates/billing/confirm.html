@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+<section class="card card-narrow">
+  <h1>{{ title }}</h1>
+  <p>{{ question }}</p>
+  {% if details %}
+    <ul class="plain-list">
+      {% for line in details %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if danger %}<div class="alert alert-warning">This can't be undone.</div>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <div class="actions">
+      <button type="submit" class="btn {% if danger %}btn-danger{% else %}btn-primary{% endif %}">{{ button }}</button>
+      <a class="btn" href="{{ cancel_url }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
