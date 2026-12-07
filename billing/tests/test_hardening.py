@@ -58,7 +58,7 @@ class ValidInputTests(HardeningTestCase):
     def test_valid_reading_saves_reading_and_bill_then_redirects(self):
         resp = self.record(month="2026-11")
         # Redirect after POST, so refreshing the page can't submit the form again.
-        self.assertRedirects(resp, reverse("billing:reading_list"))
+        self.assertRedirects(resp, reverse("billing:reading_list"), fetch_redirect_response=False)
         reading = UtilityReading.objects.get()
         self.assertEqual(Bill.objects.get().reading, reading)
         follow = self.client.get(resp.url)
