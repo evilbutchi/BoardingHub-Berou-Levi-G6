@@ -6,6 +6,7 @@
   <h1>{% if room %}Edit {{ room }}{% else %}Add room{% endif %}</h1>
   <form method="post" novalidate>
     {% csrf_token %}
+    {% include "billing/_form_errors.html" %}
     {% include "accounts/_field.html" with field=form.room_number %}
     {% include "accounts/_field.html" with field=form.description %}
     <div class="actions">

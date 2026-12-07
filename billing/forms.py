@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django import forms
+from django.db.models import Max, Min
 from django.utils import timezone
 
 from accounts.models import User
@@ -73,6 +74,29 @@ class ContractForm(forms.ModelForm):
         start, end = cleaned.get("start_date"), cleaned.get("end_date")
         if start and end and end < start:
             self.add_error("end_date", "End date can't be before the start date.")
+
+        if not self.instance.pk:
+            # A new contract is active, so it can't already be over.
+            if end and end < timezone.localdate():
+                self.add_error("end_date", "A new contract can't end in the past.")
+            return cleaned
+
+        # Editing: the dates must still cover every month that was already billed.
+        billed = self.instance.readings.aggregate(first=Min("billing_month"), last=Max("billing_month"))
+        if start and billed["first"] and month_start(start) > billed["first"]:
+            self.add_error(
+                "start_date",
+                f"This contract already has a reading for {billed['first']:%B %Y}, "
+                "so it can't start after that month.",
+            )
+        if end and billed["last"] and month_start(end) < billed["last"]:
+            self.add_error(
+                "end_date",
+                f"This contract already has a reading for {billed['last']:%B %Y}, "
+                "so it can't end before that month.",
+            )
+        if not self.instance.is_active and end is None and "end_date" not in self.errors:
+            self.add_error("end_date", "An ended contract needs an end date.")
         return cleaned
 
 
@@ -201,4 +225,9 @@ class PaymentForm(forms.ModelForm):
         paid_on = self.cleaned_data["paid_on"]
         if paid_on > timezone.localdate():
             raise forms.ValidationError("The payment date can't be in the future.")
+        start = self.bill.contract.start_date
+        if paid_on < start:
+            raise forms.ValidationError(
+                f"The payment date can't be before the contract started ({start:%B %d, %Y})."
+            )
         return paid_on

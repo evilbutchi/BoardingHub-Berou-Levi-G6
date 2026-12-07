@@ -19,6 +19,9 @@ class Room(models.Model):
 
     class Meta:
         ordering = ["room_number"]
+        constraints = [
+            models.CheckConstraint(condition=~Q(room_number=""), name="room_number_not_blank"),
+        ]
 
     @property
     def current_contract(self):
@@ -181,6 +184,16 @@ class Bill(models.Model):
         ordering = ["-billing_month", "-id"]
         constraints = [
             models.UniqueConstraint(fields=["contract", "billing_month"], name="one_bill_per_contract_month"),
+            # Bills are computed by the system, but the database still refuses
+            # impossible values if something ever writes them directly.
+            models.CheckConstraint(
+                condition=Q(rent_amount__gte=0, electricity_amount__gte=0, water_amount__gte=0),
+                name="bill_amounts_not_negative",
+            ),
+            models.CheckConstraint(condition=Q(total_amount__gte=0), name="bill_total_not_negative"),
+            models.CheckConstraint(
+                condition=Q(due_date__gt=models.F("billing_month")), name="bill_due_after_billing_month"
+            ),
         ]
 
     @property
