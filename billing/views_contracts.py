@@ -4,12 +4,14 @@ from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods
 
 from accounts.decorators import role_required
 from accounts.models import User
 
+from .confirm import render_confirm
 from .forms import ContractForm, RoomForm
 from .models import Contract, Room
 from .services import bills_with_payments
@@ -75,15 +77,25 @@ def room_edit(request, pk):
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def room_delete(request, pk):
     room = get_object_or_404(Room, pk=pk)
-    try:
-        room.delete()
-    except ProtectedError:
-        messages.error(
-            request, f"{room} can't be deleted because it has contract history."
+    if room.contracts.exists():
+        messages.error(request, f"{room} can't be deleted because it has contract history.")
+        return redirect("billing:room_list")
+    if request.method == "GET":
+        return render_confirm(
+            request,
+            title=f"Delete {room}?",
+            question=f"{room} will be removed from the room list.",
+            details=[room.description] if room.description else None,
+            cancel_url=reverse("billing:room_list"),
         )
+    try:
+        with transaction.atomic():
+            room.delete()
+    except ProtectedError:
+        messages.error(request, f"{room} can't be deleted because it has contract history.")
     else:
         messages.success(request, f"{room} was deleted.")
     return redirect("billing:room_list")
@@ -161,33 +173,55 @@ def contract_edit(request, pk):
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def contract_end(request, pk):
-    contract = get_object_or_404(Contract, pk=pk)
+    contract = get_object_or_404(Contract.objects.select_related("tenant", "room"), pk=pk)
     if not contract.is_active:
         messages.info(request, "That contract has already ended.")
-    else:
-        contract.is_active = False
-        today = timezone.localdate()
-        if contract.end_date is None or contract.end_date > today:
-            contract.end_date = max(today, contract.start_date)
-        contract.save(update_fields=["is_active", "end_date"])
-        messages.success(request, f"Contract ended. {contract.room} is available again.")
+        return redirect("billing:contract_detail", pk=contract.pk)
+    if request.method == "GET":
+        return render_confirm(
+            request,
+            title="End this contract?",
+            question=(
+                f"{contract.tenant.display_name}'s contract for {contract.room} will end today "
+                f"and {contract.room} becomes available. Bills and payments are kept."
+            ),
+            button="End contract",
+            danger=False,
+            cancel_url=reverse("billing:contract_detail", args=[contract.pk]),
+        )
+    contract.is_active = False
+    today = timezone.localdate()
+    if contract.end_date is None or contract.end_date > today:
+        contract.end_date = max(today, contract.start_date)
+    contract.save(update_fields=["is_active", "end_date"])
+    messages.success(request, f"Contract ended. {contract.room} is available again.")
     return redirect("billing:contract_detail", pk=contract.pk)
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def contract_delete(request, pk):
-    contract = get_object_or_404(Contract, pk=pk)
-    try:
-        contract.delete()
-    except ProtectedError:
-        messages.error(
+    contract = get_object_or_404(Contract.objects.select_related("tenant", "room"), pk=pk)
+    blocked = (
+        "This contract has utility readings or bills, so it can't be deleted. End it instead."
+    )
+    if contract.readings.exists():
+        messages.error(request, blocked)
+        return redirect("billing:contract_detail", pk=pk)
+    if request.method == "GET":
+        return render_confirm(
             request,
-            "This contract has utility readings or bills, so it can't be deleted. "
-            "End it instead.",
+            title="Delete this contract?",
+            question=f"The contract of {contract.tenant.display_name} for {contract.room} will be deleted permanently.",
+            cancel_url=reverse("billing:contract_detail", args=[contract.pk]),
         )
+    try:
+        with transaction.atomic():
+            contract.delete()
+    except ProtectedError:
+        messages.error(request, blocked)
         return redirect("billing:contract_detail", pk=pk)
     messages.success(request, "Contract deleted.")
     return redirect("billing:contract_list")

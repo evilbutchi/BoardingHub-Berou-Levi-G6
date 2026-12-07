@@ -8,11 +8,13 @@ from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.urls import reverse
+from django.views.decorators.http import require_http_methods
 
 from accounts.decorators import role_required
 from accounts.models import User
 
+from .confirm import render_confirm
 from .forms import PaymentForm, ReadingForm
 from .models import Bill, Contract, Payment, UtilityReading
 from .services import bills_with_payments, lock_bill, lock_room, summarize, sync_bill
@@ -147,9 +149,23 @@ def reading_edit(request, pk):
 
 
 @role_required(LANDLORD, CARETAKER)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def reading_delete(request, pk):
-    reading = get_object_or_404(UtilityReading.objects.select_related("contract"), pk=pk)
+    reading = get_object_or_404(UtilityReading.objects.select_related("contract__room", "contract__tenant"), pk=pk)
+    if request.method == "GET":
+        reason = _reading_block_reason(request.user, reading)
+        if reason:
+            messages.error(request, reason)
+            return redirect("billing:reading_list")
+        return render_confirm(
+            request,
+            title="Delete this reading?",
+            question=(
+                f"The {reading.billing_month:%B %Y} reading for {reading.contract.room} "
+                f"({reading.contract.tenant.display_name}) and the bill generated from it will be deleted."
+            ),
+            cancel_url=reverse("billing:reading_list"),
+        )
     try:
         with transaction.atomic():
             lock_room(reading.contract.room_id)
@@ -251,10 +267,20 @@ def payment_edit(request, pk):
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def payment_delete(request, pk):
-    payment = get_object_or_404(Payment, pk=pk)
+    payment = get_object_or_404(Payment.objects.select_related("bill__contract__tenant"), pk=pk)
     bill_pk = payment.bill_id
+    if request.method == "GET":
+        return render_confirm(
+            request,
+            title="Delete this payment?",
+            question=(
+                f"The payment of ₱{payment.amount:,.2f} on {payment.paid_on:%B %d, %Y} from "
+                f"{payment.bill.contract.tenant.display_name} will be deleted and the bill's balance goes back up."
+            ),
+            cancel_url=reverse("billing:bill_detail", args=[bill_pk]),
+        )
     with transaction.atomic():
         lock_bill(bill_pk)
         payment.delete()

@@ -28,11 +28,7 @@
               <td>{% if contract %}<a href="{% url 'billing:contract_detail' contract.pk %}">{{ contract.tenant.display_name }}</a>{% else %}—{% endif %}</td>
               <td class="row-actions">
                 <a class="btn btn-sm" href="{% url 'billing:room_edit' room.pk %}">Edit</a>
-                <form method="post" action="{% url 'billing:room_delete' room.pk %}" class="inline-form"
-                      onsubmit="return confirm('Delete {{ room }}?');">
-                  {% csrf_token %}
-                  <button type="submit" class="btn btn-sm btn-danger">Delete</button>
-                </form>
+                {% if not contract %}<a class="btn btn-sm btn-danger" href="{% url 'billing:room_delete' room.pk %}">Delete</a>{% endif %}
               </td>
             </tr>
             {% endwith %}
