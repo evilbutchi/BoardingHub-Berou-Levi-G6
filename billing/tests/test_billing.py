@@ -7,8 +7,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .models import Bill, Contract, Payment, Room, UtilityReading
-from .services import due_date_for, sync_bill
+from billing.models import Bill, Contract, Payment, Room, UtilityReading
+from billing.services import due_date_for, sync_bill
 
 User = get_user_model()
 PASSWORD = "Str0ng-Pass-9271"
