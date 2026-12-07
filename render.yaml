@@ -1,0 +1,38 @@
+# Render Blueprint: New + > Blueprint > pick this repository.
+# Values marked "sync: false" are entered in the Render dashboard (never in code).
+services:
+  - type: web
+    name: boardinghub
+    runtime: python
+    plan: free
+    branch: main
+    autoDeploy: true
+    buildCommand: bash build.sh
+    startCommand: gunicorn config.wsgi:application --workers 2 --timeout 120
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "False"
+      - key: USE_HTTPS
+        value: "True"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_NAME
+        value: postgres
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SSLMODE
+        value: require
+      - key: ELECTRICITY_RATE_PER_KWH
+        value: "12.00"
+      - key: WATER_RATE_PER_CUBIC_METER
+        value: "30.00"
+      - key: BILL_DUE_DAY
+        value: "10"
