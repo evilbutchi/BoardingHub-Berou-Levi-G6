@@ -61,6 +61,16 @@
   </section>
 
   <section class="card">
+    <h2>Billing settings</h2>
+    <p class="muted">Rates used for new bills. Existing bills keep the rates they were created with. Change these in <code>.env</code>.</p>
+    <dl class="details">
+      <dt>Electricity</dt><dd>₱{{ billing_rates.electricity|floatformat:"2g" }} per kWh</dd>
+      <dt>Water</dt><dd>₱{{ billing_rates.water|floatformat:"2g" }} per m³</dd>
+      <dt>Due date</dt><dd>Day {{ billing_rates.due_day }} of the following month</dd>
+    </dl>
+  </section>
+
+  <section class="card">
     <h2>Recently joined</h2>
     {% if recent_users %}
       <ul class="plain-list">

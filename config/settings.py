@@ -11,6 +11,8 @@ from pathlib import Path
 from django.contrib.messages import constants as messages
 from dotenv import load_dotenv
 
+from .env import env_bool, env_decimal, env_int, env_list
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
@@ -21,13 +23,10 @@ if not SECRET_KEY:
         "SECRET_KEY is not set. Copy .env.example to .env and fill it in."
     )
 
-DEBUG = os.environ.get("DEBUG", "False").lower() in ("1", "true", "yes")
+# DEBUG is controlled only from .env and is off unless explicitly turned on.
+DEBUG = env_bool("DEBUG", default=False)
 
-ALLOWED_HOSTS = [
-    h.strip()
-    for h in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
-    if h.strip()
-]
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -121,9 +120,13 @@ MESSAGE_TAGS = {
 }
 
 # Billing: utility rates and due date used when a bill is generated from a reading.
-# Each bill keeps a copy of the rates it was made with.
-from decimal import Decimal  # noqa: E402
-
-ELECTRICITY_RATE_PER_KWH = Decimal(os.environ.get("ELECTRICITY_RATE_PER_KWH", "12.00"))
-WATER_RATE_PER_CUBIC_METER = Decimal(os.environ.get("WATER_RATE_PER_CUBIC_METER", "30.00"))
-BILL_DUE_DAY = int(os.environ.get("BILL_DUE_DAY", "10"))  # due on this day of the following month
+# Each bill keeps a copy of the rates it was made with, so changing these never
+# rewrites old bills. Set the boarding house's approved values in .env; invalid
+# values (text, negatives, a due day outside 1-28) stop the server at start-up.
+ELECTRICITY_RATE_PER_KWH = env_decimal(
+    "ELECTRICITY_RATE_PER_KWH", "12.00", minimum="0", maximum="999999.99"
+)
+WATER_RATE_PER_CUBIC_METER = env_decimal(
+    "WATER_RATE_PER_CUBIC_METER", "30.00", minimum="0", maximum="999999.99"
+)
+BILL_DUE_DAY = env_int("BILL_DUE_DAY", "10", minimum=1, maximum=28)
