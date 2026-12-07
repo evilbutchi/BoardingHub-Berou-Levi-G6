@@ -7,8 +7,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .models import Bill, Contract, Payment, Room, UtilityReading
-from .services import due_date_for, sync_bill
+from billing.models import Bill, Contract, Payment, Room, UtilityReading
+from billing.services import due_date_for, sync_bill
 
 User = get_user_model()
 PASSWORD = "Str0ng-Pass-9271"
@@ -108,11 +108,12 @@ class RoomTests(BillingTestCase):
         self.assertTrue(Room.objects.filter(pk=contract.room.pk).exists())
         self.assertContains(resp, "contract history")
 
-    def test_delete_requires_post(self):
+    def test_delete_get_only_asks_for_confirmation(self):
         room = self.make_room()
         self.login(self.landlord)
         resp = self.client.get(reverse("billing:room_delete", args=[room.pk]))
-        self.assertEqual(resp.status_code, 405)
+        self.assertTemplateUsed(resp, "billing/confirm.html")
+        self.assertContains(resp, "csrfmiddlewaretoken")
         self.assertTrue(Room.objects.exists())
 
     def test_room_list_shows_occupancy(self):
@@ -504,11 +505,12 @@ class ReadingTests(BillingFlowTestCase):
         self.assertFalse(UtilityReading.objects.exists())
         self.assertFalse(Bill.objects.exists())  # the bill goes with its reading
 
-    def test_delete_requires_post(self):
+    def test_delete_get_only_asks_for_confirmation(self):
         self.record()
         reading = UtilityReading.objects.get()
         resp = self.client.get(reverse("billing:reading_delete", args=[reading.pk]))
-        self.assertEqual(resp.status_code, 405)
+        self.assertTemplateUsed(resp, "billing/confirm.html")
+        self.assertTrue(UtilityReading.objects.exists())
 
     def test_contract_with_readings_cannot_be_deleted(self):
         self.record()
@@ -613,11 +615,12 @@ class BillAndPaymentTests(BillingFlowTestCase):
         self.client.post(reverse("billing:payment_delete", args=[payment.pk]))
         self.assertEqual(self.fresh(bill).status, Bill.Status.UNPAID)
 
-    def test_payment_delete_requires_post(self):
+    def test_payment_delete_get_only_asks_for_confirmation(self):
         bill = self.make_bill(month="2026-11")
         self.pay(bill, "100")
         resp = self.client.get(reverse("billing:payment_delete", args=[Payment.objects.get().pk]))
-        self.assertEqual(resp.status_code, 405)
+        self.assertTemplateUsed(resp, "billing/confirm.html")
+        self.assertEqual(Payment.objects.count(), 1)
 
     def test_bill_list_filters_and_totals(self):
         overdue = self.make_bill(month="2026-03")

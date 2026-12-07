@@ -10,15 +10,9 @@
   <div class="actions">
     <a class="btn" href="{% url 'billing:contract_edit' contract.pk %}">Edit</a>
     {% if contract.is_active %}
-      <form method="post" action="{% url 'billing:contract_end' contract.pk %}" class="inline-form"
-            onsubmit="return confirm('End this contract and free the room?');">
-        {% csrf_token %}<button type="submit" class="btn">End contract</button>
-      </form>
+      <a class="btn" href="{% url 'billing:contract_end' contract.pk %}">End contract</a>
     {% endif %}
-    <form method="post" action="{% url 'billing:contract_delete' contract.pk %}" class="inline-form"
-          onsubmit="return confirm('Delete this contract permanently?');">
-      {% csrf_token %}<button type="submit" class="btn btn-danger">Delete</button>
-    </form>
+    <a class="btn btn-danger" href="{% url 'billing:contract_delete' contract.pk %}">Delete</a>
   </div>
 </div>
 

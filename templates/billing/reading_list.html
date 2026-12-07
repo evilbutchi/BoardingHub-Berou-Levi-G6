@@ -48,10 +48,7 @@
               <td class="row-actions">
                 {% if not r.block_reason %}
                   <a class="btn btn-sm" href="{% url 'billing:reading_edit' r.pk %}">Edit</a>
-                  <form method="post" action="{% url 'billing:reading_delete' r.pk %}" class="inline-form"
-                        onsubmit="return confirm('Delete this reading and its bill?');">
-                    {% csrf_token %}<button type="submit" class="btn btn-sm btn-danger">Delete</button>
-                  </form>
+                  <a class="btn btn-sm btn-danger" href="{% url 'billing:reading_delete' r.pk %}">Delete</a>
                 {% else %}
                   <span class="muted" title="{{ r.block_reason }}">Locked</span>
                 {% endif %}

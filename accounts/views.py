@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required
@@ -97,6 +98,11 @@ def dashboard_landlord(request):
         "occupied_count": Contract.objects.filter(is_active=True).count(),
         **summarize(bills_with_payments()),
         "recent_bills": bills_with_payments()[:5],
+        "billing_rates": {
+            "electricity": settings.ELECTRICITY_RATE_PER_KWH,
+            "water": settings.WATER_RATE_PER_CUBIC_METER,
+            "due_day": settings.BILL_DUE_DAY,
+        },
     }
     return render(request, "accounts/dashboard_landlord.html", context)
 

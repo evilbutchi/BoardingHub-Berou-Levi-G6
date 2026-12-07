@@ -1,15 +1,17 @@
 """Rooms and contracts: Landlord-managed; Tenants can see their own contract."""
 
 from django.contrib import messages
-from django.db import transaction
-from django.db.models import ProtectedError
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods
 
 from accounts.decorators import role_required
 from accounts.models import User
 
+from .confirm import render_confirm
 from .forms import ContractForm, RoomForm
 from .models import Contract, Room
 from .services import bills_with_payments
@@ -21,7 +23,18 @@ TENANT = User.Role.TENANT
 # ----------------------------------------------------------------------- rooms
 @role_required(LANDLORD)
 def room_list(request):
-    rooms = Room.objects.prefetch_related("contracts__tenant")
+    # One query for the rooms and one for their running contracts (no query per row).
+    rooms = list(
+        Room.objects.prefetch_related(
+            Prefetch(
+                "contracts",
+                queryset=Contract.objects.filter(is_active=True).select_related("tenant"),
+                to_attr="active_contracts",
+            )
+        )
+    )
+    for room in rooms:
+        room.active_contract = room.active_contracts[0] if room.active_contracts else None
     return render(request, "billing/room_list.html", {"rooms": rooms})
 
 
@@ -32,9 +45,15 @@ def room_create(request):
         if form.is_valid():
             room = form.save(commit=False)
             room.created_by = request.user
-            room.save()
-            messages.success(request, f"{room} was added.")
-            return redirect("billing:room_list")
+            try:
+                with transaction.atomic():
+                    room.save()
+            except IntegrityError:
+                # Someone added the same room number between validation and saving.
+                form.add_error("room_number", "A room with this number already exists.")
+            else:
+                messages.success(request, f"{room} was added.")
+                return redirect("billing:room_list")
         messages.error(request, "Please fix the errors below and try again.")
     return render(request, "billing/room_form.html", {"form": form, "room": None})
 
@@ -45,23 +64,38 @@ def room_edit(request, pk):
     form = RoomForm(request.POST if request.method == "POST" else None, instance=room)
     if request.method == "POST":
         if form.is_valid():
-            form.save()
-            messages.success(request, f"{room} was updated.")
-            return redirect("billing:room_list")
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error("room_number", "A room with this number already exists.")
+            else:
+                messages.success(request, f"{room} was updated.")
+                return redirect("billing:room_list")
         messages.error(request, "Please fix the errors below and try again.")
     return render(request, "billing/room_form.html", {"form": form, "room": room})
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def room_delete(request, pk):
     room = get_object_or_404(Room, pk=pk)
-    try:
-        room.delete()
-    except ProtectedError:
-        messages.error(
-            request, f"{room} can't be deleted because it has contract history."
+    if room.contracts.exists():
+        messages.error(request, f"{room} can't be deleted because it has contract history.")
+        return redirect("billing:room_list")
+    if request.method == "GET":
+        return render_confirm(
+            request,
+            title=f"Delete {room}?",
+            question=f"{room} will be removed from the room list.",
+            details=[room.description] if room.description else None,
+            cancel_url=reverse("billing:room_list"),
         )
+    try:
+        with transaction.atomic():
+            room.delete()
+    except ProtectedError:
+        messages.error(request, f"{room} can't be deleted because it has contract history.")
     else:
         messages.success(request, f"{room} was deleted.")
     return redirect("billing:room_list")
@@ -90,16 +124,26 @@ def contract_create(request):
     no_rooms = not form.fields["room"].queryset.exists()
     if request.method == "POST":
         if form.is_valid():
-            with transaction.atomic():
-                contract = form.save(commit=False)
-                contract.created_by = request.user
-                contract.is_active = True
-                contract.save()
-            messages.success(
-                request,
-                f"Contract created: {contract.tenant.display_name} is now in {contract.room}.",
-            )
-            return redirect("billing:contract_detail", pk=contract.pk)
+            contract = form.save(commit=False)
+            contract.created_by = request.user
+            contract.is_active = True
+            try:
+                with transaction.atomic():
+                    contract.save()
+            except IntegrityError:
+                # The database constraints (one active contract per room and per
+                # tenant) caught a contract saved by someone else in the meantime.
+                form.add_error(
+                    None,
+                    "That tenant or room was just given another active contract. "
+                    "Please choose again.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Contract created: {contract.tenant.display_name} is now in {contract.room}.",
+                )
+                return redirect("billing:contract_detail", pk=contract.pk)
         messages.error(request, "Please fix the errors below and try again.")
     return render(
         request,
@@ -129,33 +173,55 @@ def contract_edit(request, pk):
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def contract_end(request, pk):
-    contract = get_object_or_404(Contract, pk=pk)
+    contract = get_object_or_404(Contract.objects.select_related("tenant", "room"), pk=pk)
     if not contract.is_active:
         messages.info(request, "That contract has already ended.")
-    else:
-        contract.is_active = False
-        today = timezone.localdate()
-        if contract.end_date is None or contract.end_date > today:
-            contract.end_date = max(today, contract.start_date)
-        contract.save()
-        messages.success(request, f"Contract ended. {contract.room} is available again.")
+        return redirect("billing:contract_detail", pk=contract.pk)
+    if request.method == "GET":
+        return render_confirm(
+            request,
+            title="End this contract?",
+            question=(
+                f"{contract.tenant.display_name}'s contract for {contract.room} will end today "
+                f"and {contract.room} becomes available. Bills and payments are kept."
+            ),
+            button="End contract",
+            danger=False,
+            cancel_url=reverse("billing:contract_detail", args=[contract.pk]),
+        )
+    contract.is_active = False
+    today = timezone.localdate()
+    if contract.end_date is None or contract.end_date > today:
+        contract.end_date = max(today, contract.start_date)
+    contract.save(update_fields=["is_active", "end_date"])
+    messages.success(request, f"Contract ended. {contract.room} is available again.")
     return redirect("billing:contract_detail", pk=contract.pk)
 
 
 @role_required(LANDLORD)
-@require_POST
+@require_http_methods(["GET", "POST"])
 def contract_delete(request, pk):
-    contract = get_object_or_404(Contract, pk=pk)
-    try:
-        contract.delete()
-    except ProtectedError:
-        messages.error(
+    contract = get_object_or_404(Contract.objects.select_related("tenant", "room"), pk=pk)
+    blocked = (
+        "This contract has utility readings or bills, so it can't be deleted. End it instead."
+    )
+    if contract.readings.exists():
+        messages.error(request, blocked)
+        return redirect("billing:contract_detail", pk=pk)
+    if request.method == "GET":
+        return render_confirm(
             request,
-            "This contract has utility readings or bills, so it can't be deleted. "
-            "End it instead.",
+            title="Delete this contract?",
+            question=f"The contract of {contract.tenant.display_name} for {contract.room} will be deleted permanently.",
+            cancel_url=reverse("billing:contract_detail", args=[contract.pk]),
         )
+    try:
+        with transaction.atomic():
+            contract.delete()
+    except ProtectedError:
+        messages.error(request, blocked)
         return redirect("billing:contract_detail", pk=pk)
     messages.success(request, "Contract deleted.")
     return redirect("billing:contract_list")

@@ -1,7 +1,9 @@
 # BoardingHub
 
 A Room, Tenant, and Billing Management System for a student boarding house.
-**Phase 1** delivered project setup and the **Account Feature**. **Phase 2 (this phase)** adds the core feature: **Monthly Billing and Payment Recording**.
+**Phase 1** delivered project setup and the **Account Feature**. **Phase 2** added the core feature: **Monthly Billing and Payment Recording**. **Phase 3 (this phase)** hardens it: validation, access control, data integrity, error pages and automated tests. No new features.
+
+![Tests](https://github.com/evilbutchi/BoardingHub-Berou-Levi-G6/actions/workflows/tests.yml/badge.svg)
 
 **Stack:** Django (backend + templates), PostgreSQL / Supabase. No SQLite.
 
@@ -50,8 +52,9 @@ BoardingHub exists to answer one question every month: *what does each tenant ow
 - A room's meter is one chain: each reading's "previous" value is carried over from the room's last reading and can't be typed over. The current value can't be lower than the previous one.
 - One reading and one bill per contract per month, in later months only, never for a month that hasn't started and never outside the contract period.
 - Bill = monthly rate + electricity (kWh × rate) + water (m³ × rate). Rates and rent are copied onto the bill, so later changes don't rewrite old bills.
-- Bills are due on the 10th of the following month. Rates and due day are set in `config/settings.py` (`ELECTRICITY_RATE_PER_KWH`, `WATER_RATE_PER_CUBIC_METER`, `BILL_DUE_DAY`) or `.env`.
-- A payment must be more than zero, can't be dated in the future, and can't exceed the remaining balance.
+- Bills are due on the 10th of the following month. Rates and due day come from `.env` (`ELECTRICITY_RATE_PER_KWH`, `WATER_RATE_PER_CUBIC_METER`, `BILL_DUE_DAY`); invalid values stop the server with a clear error, and the landlord dashboard shows the rates in force.
+- A payment must be more than zero, can't be dated in the future or before the contract started, and can't exceed the remaining balance.
+- A new contract can't end in the past. Editing a contract can't move its dates outside months that already have readings.
 - Only the latest reading of a room can be edited or deleted, and not once a payment exists against its bill. Contracts and rooms with history can't be deleted; end the contract instead.
 
 **Data model** (all stored in PostgreSQL): `Room` ← `Contract` (→ tenant `User`) ← `UtilityReading` (→ recorder `User`) ← `Bill` ← `Payment` (→ recorder `User`). Every record keeps a foreign key to the user who created it.
@@ -101,30 +104,61 @@ BoardingHub exists to answer one question every month: *what does each tenant ow
 
 ## Running the tests
 
+The tests need the same `.env` and PostgreSQL database as the app. Django creates and removes a temporary `test_boardinghub` database, so your PostgreSQL user needs permission to create databases (the default `postgres` user has it).
+
 ```bash
-python manage.py test
+# activate your virtual environment first
+python manage.py test                          # all tests (accounts + billing)
+python manage.py test billing                  # core feature only
+python manage.py test billing.tests.test_hardening   # PD3 hardening tests only
+python manage.py test --verbosity 2            # list every test as it runs
 ```
-The tests run against PostgreSQL (Django creates and removes a temporary `test_boardinghub` database).
+
+A run ends with `OK` when everything passes. The same suite runs automatically on GitHub (**Actions → Tests**) for every pull request into `develop` or `main`, against a fresh PostgreSQL 16 database.
+
+| Test file | What it covers |
+|---|---|
+| `accounts/tests.py` | Registration, login/logout, role dashboards, profile |
+| `billing/tests/test_billing.py` | Rooms, contracts, readings, bills, payments, role scoping, demo data |
+| `billing/tests/test_hardening.py` | PD3: valid/invalid input, login required, blocked access to other users' records, 404/500/CSRF pages, delete confirmation, locking and constraints, `.env` validation |
 
 ## Project layout
 
 ```
 config/       project settings and root URLs
 accounts/     custom User model, forms, views, decorators, tests
-billing/      rooms, contracts, readings, bills, payments (models, forms, views, services, tests)
-docs/         PD2 completion report
+billing/      rooms, contracts, readings, bills, payments (models, forms, views, services, tests/)
+.github/      GitHub Actions workflow that runs the tests
+docs/         PD2 completion report and PD3 hardening report
 templates/    base layout, account pages and billing pages
 static/css/   stylesheet
 ```
 
-## Security notes
+## Security and hardening (PD3)
 
-- `.env`, `venv/`, and `__pycache__/` are git-ignored. Never commit credentials or Supabase keys.
-- Uploaded profile photos go to `media/` (also git-ignored) and are limited to 2 MB.
+- **Secrets:** `SECRET_KEY`, database credentials and `DEBUG` come from `.env` only (`.env` is git-ignored). `DEBUG` is off unless `.env` turns it on.
+- **Error pages:** custom 400, 403, 404, 500 and CSRF-failure pages; no Django debug or traceback pages with `DEBUG=False`. Unknown or invalid ids return the 404 page (`get_object_or_404`, `<int:pk>` URLs).
+- **Access control:** every core-feature view requires login and checks the role in the view (`role_required`), not only in the templates. Tenants only see their own contract and bills (another tenant's bill id returns 404); caretakers can only change readings they recorded.
+- **Forms:** server-side validation on every form, CSRF token on every POST form, clear success and error messages, redirect after every successful POST.
+- **Deletes:** delete and "end contract" open a confirmation page; data only changes on POST.
+- **Integrity:** database constraints (unique, check, partial unique), `on_delete=PROTECT` on every foreign key so billing history can't be lost, multi-step saves in `transaction.atomic()`, and row locks on the room/bill while a reading or payment is validated so simultaneous submissions can't fork the meter chain or overpay.
+- **Queries:** Django ORM only (no raw SQL), no `|safe` on any output; list pages use `select_related` / `prefetch_related`.
+- **Cookies:** HttpOnly session cookie, 8-hour sessions, clickjacking protection; set `USE_HTTPS=True` in production for secure cookies, HTTPS redirect and HSTS.
+- Uploaded profile photos go to `media/` (git-ignored) and are limited to 2 MB.
 
 ## Branching
 
-`main` holds stable code only. Work is merged through pull requests: `feature/<name>` → `develop` → `main`.
+`main` holds stable code only. Work is merged through pull requests: work branch → `develop` → `main`. Merged branches are kept.
 
+PD2:
 - `feature/rooms-contracts`: rooms and contracts
 - `feature/billing-payments`: utility readings, bills and payments
+
+PD3:
+- `fix/iss-01-ci-test-verification`: GitHub Actions test workflow on PostgreSQL (ISS-01)
+- `fix/iss-02-billing-settings-validation`: validated billing settings from `.env` (ISS-02)
+- `hardening/error-pages-and-security`: custom error pages, security settings, no `|safe`
+- `hardening/data-integrity`: row locks, race handling, business rules, constraints, query fixes
+- `hardening/delete-confirmation`: confirmation page before delete / end actions
+- `test/core-feature-hardening-tests`: PD3 test suite
+- `docs/pd3-readme`: this README and the PD3 report
