@@ -148,3 +148,8 @@ h2 { font-size: 1.1rem; margin: 0 0 8px; }
 }
 .field input:disabled, .field select:disabled { background: #f0f2f0; color: var(--muted); cursor: not-allowed; }
 .field.has-error input, .field.has-error select { border-color: var(--danger); }
+
+/* Error pages (404 / 403 / 500) */
+.error-page { text-align: center; margin-top: 40px; }
+.error-page .actions { justify-content: center; }
+.error-code { font-size: 3rem; font-weight: 700; color: var(--brand); margin: 0; line-height: 1; }

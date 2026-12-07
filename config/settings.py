@@ -93,6 +93,35 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Passwords are hashed with Django's built-in hashers (PBKDF2 by default).
 
+# ---------------------------------------------------------------- security
+# Session and CSRF cookies are never readable from JavaScript, the site can't be
+# framed (clickjacking) and browsers must respect the declared content types.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = 60 * 60 * 8  # log users out after 8 hours
+X_FRAME_OPTIONS = "DENY"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+
+# Set USE_HTTPS=True in .env when the site is served over HTTPS (production).
+# Cookies are then only sent over HTTPS and HTTP requests are redirected.
+USE_HTTPS = env_bool("USE_HTTPS", default=False)
+SESSION_COOKIE_SECURE = USE_HTTPS
+CSRF_COOKIE_SECURE = USE_HTTPS
+SECURE_SSL_REDIRECT = USE_HTTPS
+SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30 if USE_HTTPS else 0
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "")
+
+# Unhandled errors (500) are written to the console/server log. Users only ever
+# see templates/500.html, never a traceback, because DEBUG is off by default.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "loggers": {
+        "django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False},
+    },
+}
+
 LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "accounts:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"

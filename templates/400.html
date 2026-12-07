@@ -1,0 +1,7 @@
+{% extends "errors/standalone.html" %}
+{% block title %}Bad request{% endblock %}
+{% block content %}
+  <p class="error-code">400</p>
+  <h1>That request couldn't be understood</h1>
+  <p class="muted">The page received something it didn't expect. Go back and try again.</p>
+{% endblock %}

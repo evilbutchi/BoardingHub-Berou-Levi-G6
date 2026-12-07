@@ -38,6 +38,15 @@ class RegistrationForm(EmailUniquenessMixin, UserCreationForm):
         model = User
         fields = ("first_name", "last_name", "username", "email", "contact_number")
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Django's default password help is HTML. Plain text lets the template
+        # escape every help text instead of marking any of it |safe.
+        self.fields["password1"].help_text = (
+            "Use at least 8 characters. It can't be entirely numeric, a commonly "
+            "used password, or too similar to your other details."
+        )
+
     def clean_username(self):
         username = super().clean_username()
         if User.objects.filter(username__iexact=username).exists():

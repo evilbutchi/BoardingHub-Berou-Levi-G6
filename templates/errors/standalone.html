@@ -1,0 +1,27 @@
+{% load static %}<!DOCTYPE html>
+{% comment %}
+  Layout for error pages Django renders without a request (400, 500, CSRF failure).
+  It must not touch the database, the logged-in user or messages, so it still
+  works when something is badly broken.
+{% endcomment %}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Error{% endblock %} · BoardingHub</title>
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/">Boarding<span>Hub</span></a>
+    </div>
+  </header>
+  <main class="container">
+    <section class="card card-narrow error-page">
+      {% block content %}{% endblock %}
+      <div class="actions"><a class="btn btn-primary" href="/">Back to BoardingHub</a></div>
+    </section>
+  </main>
+</body>
+</html>
